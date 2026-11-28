@@ -1,24 +1,57 @@
-name: Check Redwood Kernel Source
+name: Build Redwood Kernel (Test)
 
 on:
   workflow_dispatch:
 
 jobs:
-  inspect:
+  build:
     runs-on: ubuntu-22.04
     steps:
-      - name: جلب ملفات المستودع (بما فيها config.gz)
-        uses: actions/checkout@v4
-
-      - name: فحص إعدادات نواتك الحالية
+      - name: تحرير مساحة على الخادم
         run: |
-          echo "=== معلومات config.gz من هاتفك ==="
-          zcat config.gz | grep -E "CONFIG_LOCALVERSION|CONFIG_ARCH_LAHAINA|CONFIG_ARCH_YUPIK|CONFIG_BUILD_ARM64_DT_OVERLAY" || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
 
-      - name: تحميل وفحص مصدر شاومي الرسمي (redwood-s-oss)
+      - name: تثبيت حزم البناء
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex \
+            git gnupg gperf liblz4-tool libncurses5-dev libssl-dev \
+            libxml2 libxml2-utils lzop python3 zip zlib1g-dev cpio lld llvm
+
+      - name: تحميل مصدر النواة (redwood-s-oss)
         run: |
           git clone --depth=1 -b redwood-s-oss https://github.com/MiCode/Xiaomi_Kernel_OpenSource.git kernel
-          echo "=== إصدار النواة في المصدر ==="
-          head -n 5 kernel/Makefile
-          echo "=== ملفات defconfig المتوفرة ==="
-          find kernel/arch/arm64/configs -iname "*redwood*" -o -iname "*yupik*" -o -iname "*lahaina*"
+
+      - name: تحميل مترجم Clang 11.0.2 المطابق لهاتفك
+        run: |
+          mkdir -p clang
+          curl -Lo clang.tar.gz "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r48/clang-r383902b1.tar.gz"
+          tar -xzf clang.tar.gz -C clang
+
+      - name: تجهيز الإعدادات وبناء النواة
+        working-directory: kernel
+        run: |
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          mkdir -p out
+          ./scripts/kconfig/merge_config.sh -O out \
+            arch/arm64/configs/gki_defconfig \
+            arch/arm64/configs/vendor/lahaina_QGKI.config \
+            arch/arm64/configs/vendor/redwood_QGKI.config
+
+          make -j$(nproc --all) O=out ARCH=arm64 \
+            CC=clang \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+      - name: رفع ملف النواة الناتج
+        uses: actions/upload-artifact@v4
+        with:
+          name: redwood-test-image
+          path: |
+            kernel/out/arch/arm64/boot/Image*
