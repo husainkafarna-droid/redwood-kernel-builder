@@ -1,69 +1,24 @@
-name: Build Redwood Kernel
+name: Check Redwood Kernel Source
 
 on:
   workflow_dispatch:
-    inputs:
-      kernel_repo:
-        description: 'رابط مستودع مصدر النواة (Git URL)'
-        required: true
-        type: string
-      kernel_branch:
-        description: 'اسم الفرع (Branch)'
-        required: true
-        default: 'main'
-        type: string
-      defconfig:
-        description: 'اسم ملف الإعدادات (defconfig)'
-        required: true
-        default: 'redwood_defconfig'
-        type: string
 
 jobs:
-  build:
+  inspect:
     runs-on: ubuntu-22.04
     steps:
-      - name: تحرير مساحة إضافية على الخادم
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          df -h
+      - name: جلب ملفات المستودع (بما فيها config.gz)
+        uses: actions/checkout@v4
 
-      - name: تثبيت حزم بناء النواة
+      - name: فحص إعدادات نواتك الحالية
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex \
-            g++-multilib gcc-multilib git gnupg gperf lib32ncurses5-dev \
-            lib32z1-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev \
-            libxml2 libxml2-utils lzop pngcrush schedtool squashfs-tools \
-            xsltproc zip zlib1g-dev cpio python3 lld llvm
+          echo "=== معلومات config.gz من هاتفك ==="
+          zcat config.gz | grep -E "CONFIG_LOCALVERSION|CONFIG_ARCH_LAHAINA|CONFIG_ARCH_YUPIK|CONFIG_BUILD_ARM64_DT_OVERLAY" || true
 
-      - name: تحميل مصدر النواة
+      - name: تحميل وفحص مصدر شاومي الرسمي (redwood-s-oss)
         run: |
-          git clone --depth=1 -b "${{ github.event.inputs.kernel_branch }}" "${{ github.event.inputs.kernel_repo }}" kernel
-
-      - name: تحميل مترجم Clang (AOSP)
-        run: |
-          mkdir -p clang
-          curl -Lo clang.tar.gz https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r450784d.tar.gz
-          tar -xzf clang.tar.gz -C clang
-
-      - name: بناء النواة (اختبار التوافق)
-        working-directory: kernel
-        run: |
-          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
-          export ARCH=arm64
-          export SUBARCH=arm64
-          make O=out ARCH=arm64 ${{ github.event.inputs.defconfig }}
-          make -j$(nproc --all) O=out ARCH=arm64 \
-            CC=clang \
-            LLVM=1 \
-            LLVM_IAS=1 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-
-      - name: رفع ملفات النواة الناتجة للفحص
-        uses: actions/upload-artifact@v4
-        with:
-          name: redwood-kernel-image
-          path: |
-            kernel/out/arch/arm64/boot/Image*
-            kernel/out/arch/arm64/boot/dtbo.img
+          git clone --depth=1 -b redwood-s-oss https://github.com/MiCode/Xiaomi_Kernel_OpenSource.git kernel
+          echo "=== إصدار النواة في المصدر ==="
+          head -n 5 kernel/Makefile
+          echo "=== ملفات defconfig المتوفرة ==="
+          find kernel/arch/arm64/configs -iname "*redwood*" -o -iname "*yupik*" -o -iname "*lahaina*"
